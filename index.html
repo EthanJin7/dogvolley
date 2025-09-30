@@ -1,0 +1,382 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>강아지 배구</title>
+    <style>
+        body {
+            margin: 0;
+            padding: 20px;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            min-height: 100vh;
+            background: linear-gradient(to bottom, #87CEEB 0%, #98D8E8 100%);
+            font-family: 'Arial', sans-serif;
+        }
+        
+        #gameCanvas {
+            border: 4px solid #8B4513;
+            background: linear-gradient(to bottom, #87CEEB 0%, #F0E68C 70%, #90EE90 100%);
+            box-shadow: 0 10px 30px rgba(0,0,0,0.3);
+        }
+        
+        #score {
+            font-size: 32px;
+            font-weight: bold;
+            color: #fff;
+            text-shadow: 2px 2px 4px rgba(0,0,0,0.5);
+            margin-bottom: 15px;
+        }
+        
+        #instructions {
+            color: #fff;
+            text-align: center;
+            margin-top: 15px;
+            font-size: 16px;
+            text-shadow: 1px 1px 2px rgba(0,0,0,0.5);
+        }
+    </style>
+</head>
+<body>
+    <div id="score">왼쪽: 0 | 오른쪽: 0</div>
+    <canvas id="gameCanvas" width="800" height="450"></canvas>
+    <div id="instructions">
+        왼쪽 강아지: W(위), S(아래), A(왼쪽), D(오른쪽)<br>
+        오른쪽 강아지: 방향키로 조작<br>
+        스페이스바를 눌러 게임 시작!
+    </div>
+
+    <script>
+        const canvas = document.getElementById('gameCanvas');
+        const ctx = canvas.getContext('2d');
+        
+        const GRAVITY = 0.4;
+        const JUMP_POWER = -13;
+        const MOVE_SPEED = 7.5;
+        
+        let gameState = {
+            leftScore: 0,
+            rightScore: 0,
+            gameStarted: false,
+            waitingForRestart: false
+        };
+        
+        const leftDog = {
+            x: 100,
+            y: 300,
+            vx: 0,
+            vy: 0,
+            width: 50,
+            height: 50,
+            onGround: false
+        };
+        
+        const rightDog = {
+            x: 650,
+            y: 300,
+            vx: 0,
+            vy: 0,
+            width: 50,
+            height: 50,
+            onGround: false
+        };
+        
+        const ball = {
+            x: 400,
+            y: 100,
+            vx: 0,
+            vy: 0,
+            radius: 20,
+            lastTouched: null
+        };
+        
+        const keys = {};
+        
+        document.addEventListener('keydown', (e) => {
+            keys[e.key] = true;
+            if (e.key === ' ') {
+                if (!gameState.gameStarted) {
+                    gameState.gameStarted = true;
+                    gameState.waitingForRestart = false;
+                    resetBall();
+                } else if (gameState.waitingForRestart) {
+                    gameState.waitingForRestart = false;
+                    resetBall();
+                }
+            }
+        });
+        
+        document.addEventListener('keyup', (e) => {
+            keys[e.key] = false;
+        });
+        
+        function drawDog(dog, isLeft) {
+            ctx.save();
+            if (!isLeft) {
+                ctx.translate(dog.x + dog.width, dog.y);
+                ctx.scale(-1, 1);
+                ctx.translate(-dog.x, -dog.y);
+            }
+            
+            // 몸통
+            ctx.fillStyle = isLeft ? '#D2691E' : '#8B4513';
+            ctx.beginPath();
+            ctx.ellipse(dog.x + 25, dog.y + 30, 22, 18, 0, 0, Math.PI * 2);
+            ctx.fill();
+            
+            // 머리
+            ctx.beginPath();
+            ctx.arc(dog.x + 25, dog.y + 15, 18, 0, Math.PI * 2);
+            ctx.fill();
+            
+            // 귀 (왼쪽)
+            ctx.beginPath();
+            ctx.ellipse(dog.x + 12, dog.y + 8, 8, 12, -0.3, 0, Math.PI * 2);
+            ctx.fill();
+            
+            // 귀 (오른쪽)
+            ctx.beginPath();
+            ctx.ellipse(dog.x + 38, dog.y + 8, 8, 12, 0.3, 0, Math.PI * 2);
+            ctx.fill();
+            
+            // 눈
+            ctx.fillStyle = '#000';
+            ctx.beginPath();
+            ctx.arc(dog.x + 18, dog.y + 13, 3, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.beginPath();
+            ctx.arc(dog.x + 32, dog.y + 13, 3, 0, Math.PI * 2);
+            ctx.fill();
+            
+            // 코
+            ctx.fillStyle = '#000';
+            ctx.beginPath();
+            ctx.arc(dog.x + 25, dog.y + 20, 4, 0, Math.PI * 2);
+            ctx.fill();
+            
+            // 다리
+            ctx.strokeStyle = isLeft ? '#D2691E' : '#8B4513';
+            ctx.lineWidth = 6;
+            ctx.beginPath();
+            ctx.moveTo(dog.x + 15, dog.y + 48);
+            ctx.lineTo(dog.x + 15, dog.y + 50);
+            ctx.stroke();
+            ctx.beginPath();
+            ctx.moveTo(dog.x + 35, dog.y + 48);
+            ctx.lineTo(dog.x + 35, dog.y + 50);
+            ctx.stroke();
+            
+            // 꼬리
+            ctx.strokeStyle = isLeft ? '#D2691E' : '#8B4513';
+            ctx.lineWidth = 5;
+            ctx.beginPath();
+            ctx.moveTo(dog.x + 45, dog.y + 25);
+            ctx.quadraticCurveTo(dog.x + 55, dog.y + 15, dog.x + 50, dog.y + 5);
+            ctx.stroke();
+            
+            ctx.restore();
+        }
+        
+        function drawBall() {
+            // 공 (테니스공)
+            ctx.fillStyle = '#FFFF00';
+            ctx.beginPath();
+            ctx.arc(ball.x, ball.y, ball.radius, 0, Math.PI * 2);
+            ctx.fill();
+            
+            // 테니스공 곡선
+            ctx.strokeStyle = '#fff';
+            ctx.lineWidth = 2;
+            ctx.beginPath();
+            ctx.arc(ball.x, ball.y, ball.radius - 5, 0.8, 2.3);
+            ctx.stroke();
+            ctx.beginPath();
+            ctx.arc(ball.x, ball.y, ball.radius - 5, -2.3, -0.8);
+            ctx.stroke();
+        }
+        
+        function drawNet() {
+            ctx.strokeStyle = '#fff';
+            ctx.lineWidth = 3;
+            ctx.beginPath();
+            ctx.moveTo(400, 400);
+            ctx.lineTo(400, 280);
+            ctx.stroke();
+            
+            // 네트 그물
+            ctx.strokeStyle = 'rgba(255,255,255,0.5)';
+            ctx.lineWidth = 1;
+            for (let i = 290; i < 400; i += 10) {
+                ctx.beginPath();
+                ctx.moveTo(390, i);
+                ctx.lineTo(410, i);
+                ctx.stroke();
+            }
+        }
+        
+        function updateDog(dog, isLeft) {
+            dog.vy += GRAVITY;
+            dog.y += dog.vy;
+            dog.x += dog.vx;
+            
+            // 땅 충돌
+            if (dog.y >= 350) {
+                dog.y = 350;
+                dog.vy = 0;
+                dog.onGround = true;
+            } else {
+                dog.onGround = false;
+            }
+            
+            // 벽 충돌
+            if (dog.x < 0) dog.x = 0;
+            if (dog.x > 750) dog.x = 750;
+            
+            // 네트 충돌 (왼쪽 강아지는 네트 왼쪽에, 오른쪽 강아지는 네트 오른쪽에 제한)
+            if (isLeft && dog.x + dog.width > 395) {
+                dog.x = 395 - dog.width;
+                dog.vx = 0;
+            } else if (!isLeft && dog.x < 405) {
+                dog.x = 405;
+                dog.vx = 0;
+            }
+            
+            dog.vx *= 0.8;
+        }
+        
+        function updateBall() {
+            ball.vy += GRAVITY * 0.42;
+            ball.y += ball.vy;
+            ball.x += ball.vx;
+            
+            // 좌우 벽 충돌
+            if (ball.x - ball.radius < 0) {
+                ball.x = ball.radius;
+                ball.vx *= -0.8;
+            }
+            if (ball.x + ball.radius > 800) {
+                ball.x = 800 - ball.radius;
+                ball.vx *= -0.8;
+            }
+            
+            // 땅 충돌
+            if (ball.y + ball.radius > 400) {
+                if (ball.x < 400) {
+                    gameState.rightScore++;
+                } else {
+                    gameState.leftScore++;
+                }
+                updateScore();
+                gameState.waitingForRestart = true;
+                ball.x = 400;
+                ball.y = 100;
+                ball.vx = 0;
+                ball.vy = 0;
+                return;
+            }
+            
+            // 네트 충돌
+            if (Math.abs(ball.x - 400) < ball.radius && ball.y > 280 && ball.y < 400) {
+                ball.vx *= -0.8;
+                ball.x = ball.x < 400 ? 400 - ball.radius : 400 + ball.radius;
+            }
+            
+            ball.vx *= 0.99;
+        }
+        
+        function checkCollision(dog, ball) {
+            const dx = ball.x - (dog.x + dog.width / 2);
+            const dy = ball.y - (dog.y + dog.height / 2);
+            const distance = Math.sqrt(dx * dx + dy * dy);
+            
+            if (distance < ball.radius + dog.width / 2) {
+                const angle = Math.atan2(dy, dx);
+                const force = 12;
+                ball.vx = Math.cos(angle) * force;
+                ball.vy = Math.sin(angle) * force - 2;
+                
+                // 공을 강아지 밖으로 밀어냄
+                const overlap = ball.radius + dog.width / 2 - distance;
+                ball.x += Math.cos(angle) * overlap;
+                ball.y += Math.sin(angle) * overlap;
+            }
+        }
+        
+        function resetBall() {
+            ball.x = 400;
+            ball.y = 100;
+            ball.vx = (Math.random() - 0.5) * 20;
+            ball.vy = 0;
+        }
+        
+        function updateScore() {
+            document.getElementById('score').textContent = 
+                `왼쪽: ${gameState.leftScore} | 오른쪽: ${gameState.rightScore}`;
+        }
+        
+        function gameLoop() {
+            ctx.clearRect(0, 0, canvas.width, canvas.height);
+            
+            // 배경
+            const gradient = ctx.createLinearGradient(0, 0, 0, 450);
+            gradient.addColorStop(0, '#87CEEB');
+            gradient.addColorStop(0.7, '#F0E68C');
+            gradient.addColorStop(1, '#90EE90');
+            ctx.fillStyle = gradient;
+            ctx.fillRect(0, 0, 800, 450);
+            
+            // 땅
+            ctx.fillStyle = '#8B4513';
+            ctx.fillRect(0, 400, 800, 50);
+            
+            drawNet();
+            
+            if (gameState.gameStarted && !gameState.waitingForRestart) {
+                // 왼쪽 강아지 조작
+                if (keys['a'] || keys['A']) leftDog.vx = -MOVE_SPEED;
+                if (keys['d'] || keys['D']) leftDog.vx = MOVE_SPEED;
+                if ((keys['w'] || keys['W']) && leftDog.onGround) leftDog.vy = JUMP_POWER;
+                
+                // 오른쪽 강아지 조작
+                if (keys['ArrowLeft']) rightDog.vx = -MOVE_SPEED;
+                if (keys['ArrowRight']) rightDog.vx = MOVE_SPEED;
+                if (keys['ArrowUp'] && rightDog.onGround) rightDog.vy = JUMP_POWER;
+                
+                updateDog(leftDog, true);
+                updateDog(rightDog, false);
+                updateBall();
+                
+                checkCollision(leftDog, ball);
+                checkCollision(rightDog, ball);
+            }
+            
+            drawDog(leftDog, true);
+            drawDog(rightDog, false);
+            drawBall();
+            
+            if (!gameState.gameStarted) {
+                ctx.fillStyle = 'rgba(0,0,0,0.5)';
+                ctx.fillRect(0, 0, 800, 450);
+                ctx.fillStyle = '#fff';
+                ctx.font = 'bold 40px Arial';
+                ctx.textAlign = 'center';
+                ctx.fillText('스페이스바를 눌러 시작!', 400, 225);
+            } else if (gameState.waitingForRestart) {
+                ctx.fillStyle = 'rgba(0,0,0,0.5)';
+                ctx.fillRect(0, 0, 800, 450);
+                ctx.fillStyle = '#fff';
+                ctx.font = 'bold 40px Arial';
+                ctx.textAlign = 'center';
+                ctx.fillText('스페이스바를 눌러 계속!', 400, 225);
+            }
+            
+            requestAnimationFrame(gameLoop);
+        }
+        
+        gameLoop();
+    </script>
+</body>
+</html>
